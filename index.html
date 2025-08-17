@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Character Library</title>
+<style>
+  :root{--bg:#fff;--muted:#666;--accent:#2b79ff}
+  *{box-sizing:border-box}
+  body{font-family:system-ui,Segoe UI,Roboto,Arial;margin:0;background:var(--bg);color:#111}
+  #app{max-width:1100px;margin:12px auto;padding:12px;display:grid;grid-template-columns:1fr 320px;gap:16px}
+  header{grid-column:1/-1;display:flex;gap:8px;align-items:center}
+  button{cursor:pointer;padding:6px 10px;border-radius:6px;border:1px solid #ddd;background:#fafafa}
+  .panel{border:1px solid #e6e6e6;padding:10px;border-radius:8px}
+  input,select,textarea{width:100%;padding:6px;margin-top:6px;border:1px solid #e6e6e6;border-radius:6px}
+  h2,h3{margin:6px 0}
+  .list{display:flex;flex-direction:column;gap:8px}
+  .row{display:flex;gap:8px}
+  .small{font-size:13px;padding:5px 8px}
+  .section-title{font-weight:600;margin-top:8px}
+  .history{max-height:260px;overflow:auto}
+  .note{font-size:14px}
+  .meta{color:var(--muted);font-size:13px}
+  .inline-label{display:inline-flex;align-items:center;gap:8px}
+  /* simple modal */
+  .modal{position:fixed;inset:0;background:rgba(0,0,0,0.4);display:flex;align-items:center;justify-content:center}
+  .modal .box{background:#fff;padding:12px;border-radius:8px;max-width:90%;width:360px}
+  .flex-col{display:flex;flex-direction:column;gap:8px}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h2>Character Library</h2>
+    <div style="flex:1"></div>
+    <button id="btn-library" class="small">Library</button>
+    <button id="btn-play" class="small">Play</button>
+  </header>
+
+  <main class="panel" id="main"></main>
+  <aside class="panel" id="side">
+    <h3>Notes</h3>
+    <div id="notes"></div>
+  </aside>
+</div>
+
+<script>
+// --- state ---
+const LS_KEY='cl_folders_v2';
+let folders = JSON.parse(localStorage.getItem(LS_KEY)||'[]');
+let current = { folder:null, char:null };
+// play.skill: team-shared skill points
+let play = { chars:[], enemyHP:0, turn:0, history:[], notes:[], pending:[], activeBuffs:[], skill:{value:0,max:0}, snapshot:null };
+let isPlayView = false;
+
+function normalize(){
+  folders = folders.map(f=>({name:f.name||'Folder', characters:(f.characters||[]).map(c=>Object.assign({name:'Unnamed',description:'',maxEnergy:0,energy:0,abilities:[],hp:0,atk:0,critChance:0,critMultiplier:1,element:'',buffs:[]},c))}));
+}
+normalize();
+function save(){ localStorage.setItem(LS_KEY, JSON.stringify(folders)); }
+const $main=document.getElementById('main'), $side=document.getElementById('side');
+function escapeHTML(s){ return (s+'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"})[ch]); }
+
+function updateLayout(){ if(isPlayView){ $main.style.gridColumn='1 / 2'; $side.style.display='block'; } else { $main.style.gridColumn='1 / -1'; $side.style.display='none'; } }
+
+// ----------------- Library / Edit screens -----------------
+function showLibrary(){ isPlayView=false; renderSide(); current.folder=null; current.char=null; let html=`<h3>Folders</h3><div class="list">`; folders.forEach((f,i)=> html+=`<div class="panel"><strong>${escapeHTML(f.name)}</strong><div class="meta">${(f.characters||[]).length} characters</div><div style="margin-top:8px"><button data-action="open" data-i="${i}" class="small">Open</button> <button data-action="delF" data-i="${i}" class="small">Delete</button></div></div>`); html+=`</div><div class="section-title">Add Folder</div><input id="newFolderName" placeholder="Folder name"><div class="row"><button id="addFolder" class="small">Add</button></div>`; $main.innerHTML=html; updateLayout(); $main.querySelectorAll('button[data-action]').forEach(b=>b.addEventListener('click',onFolderBtn)); document.getElementById('addFolder').addEventListener('click',()=>{const v=document.getElementById('newFolderName').value.trim(); if(!v) return; folders.push({name:v,characters:[]}); save(); showLibrary();}); }
+function onFolderBtn(e){ const i=+e.currentTarget.dataset.i; const a=e.currentTarget.dataset.action; if(a==='open') editFolder(i); else if(a==='delF'){ if(confirm('Delete folder?')){folders.splice(i,1); save(); showLibrary();}} }
+
+function editFolder(fi){ isPlayView=false; renderSide(); current.folder=fi; current.char=null; const f=folders[fi]; let html=`<h3>${escapeHTML(f.name)}</h3><div class="section-title">Add Character</div><input id="charName" placeholder="Name"><textarea id="charDesc" placeholder="Description"></textarea><div class="row"><input id="charMaxEnergy" type="number" placeholder="Max Energy"><input id="charATK" type="number" placeholder="ATK"></div><div class="row"><input id="charHP" type="number" placeholder="HP"><input id="charElement" placeholder="Element"></div><div class="row"><input id="charCritChance" type="number" placeholder="Crit Chance"><input id="charCritMult" type="number" step="0.1" placeholder="Crit Mult"></div><div class="row"><button id="addChar" class="small">Add Character</button> <button id="backToFolders" class="small">Back</button></div><h4 class="section-title">Characters</h4><div class="list">`;
+  f.characters.forEach((c,ci)=> html+=`<div class="panel"><strong>${escapeHTML(c.name)}</strong><div class="meta">${escapeHTML(c.element)} • HP:${c.hp} ATK:${c.atk}</div><div style="margin-top:8px"><button data-action="editC" data-ci="${ci}" class="small">Edit</button> <button data-action="delC" data-ci="${ci}" class="small">Delete</button></div></div>`);
+  html+=`</div>`; $main.innerHTML=html; updateLayout(); document.getElementById('addChar').addEventListener('click',()=>{const name=document.getElementById('charName').value.trim(); if(!name) return; folders[fi].characters.push({name,description:document.getElementById('charDesc').value||'',maxEnergy:+document.getElementById('charMaxEnergy').value||0,energy:0,abilities:[],hp:+document.getElementById('charHP').value||0,atk:+document.getElementById('charATK').value||0,element:document.getElementById('charElement').value||'',critChance:+document.getElementById('charCritChance').value||0,critMultiplier:+document.getElementById('charCritMult').value||1}); save(); editFolder(fi); }); $main.querySelectorAll('button[data-action]').forEach(b=>b.addEventListener('click',e=>{const ci=+e.currentTarget.dataset.ci; if(e.currentTarget.dataset.action==='editC') editCharacter(fi,ci); else if(e.currentTarget.dataset.action==='delC'){ if(confirm('Delete character?')){folders[fi].characters.splice(ci,1); save(); editFolder(fi);}}})); document.getElementById('backToFolders').addEventListener('click',showLibrary); }
+
+// Edit character + ability builder (now supports buff + skill points)
+function editCharacter(fi,ci){ isPlayView=false; renderSide(); current.folder=fi; current.char=ci; const c=folders[fi].characters[ci]; let html=`<h3>Edit: ${escapeHTML(c.name)}</h3><input id="editName" value="${escapeHTML(c.name)}"><textarea id="editDesc">${escapeHTML(c.description)}</textarea><div class="row"><input id="editMaxEnergy" type="number" value="${c.maxEnergy}"><input id="editATK" type="number" value="${c.atk}"></div><div class="row"><input id="editHP" type="number" value="${c.hp}"><input id="editElement" value="${escapeHTML(c.element)}"></div><div class="row"><input id="editCrit" type="number" value="${c.critChance}"><input id="editCritM" type="number" step="0.1" value="${c.critMultiplier}"></div><div class="row"><button id="saveChar" class="small">Save</button> <button id="backFolder" class="small">Back</button></div><h4 class="section-title">Abilities</h4><div class="list">`;
+  c.abilities.forEach((ab,ai)=>{
+    let meta = ab.type || 'basic';
+    if(ab.type==='damage') meta += ` • ${ab.scalingPercent||100}% ${ab.scalingStat||'ATK'} ${ab.timing||'instant'}`;
+    if(ab.type==='buff') meta += ` • buff:${ab.buffTarget||'self'}${ab.buffs?(' • '+ab.buffs.map(b=>`${b.stat}+${b.amount}(${b.duration}t)`).join(', ')):''}`;
+    if(ab.special) meta += ` • cost:${ab.energyReq||0}e`; else if(ab.energyGain) meta += ` • gain:${ab.energyGain||0}e`;
+    if(ab.skillPoints) meta += ` • sp:${ab.skillPoints}`;
+    html+=`<div class="panel"><strong>${escapeHTML(ab.name)}</strong><div class="meta">${escapeHTML(meta)}</div><div style="margin-top:8px"><button data-aidx="${ai}" class="small del-ability">Delete</button></div></div>`;
+  });
+  html+=`</div>
+  <div class="section-title">Add Ability</div>
+  <input id="abName" placeholder="Name"><textarea id="abDesc" placeholder="Description"></textarea>
+  <div class="row"><select id="abType"><option value="damage">Damage</option><option value="utility">Utility</option><option value="buff">Buff</option></select><input id="abScale" type="number" placeholder="Scaling% (100)"/></div>
+  <div class="row"><select id="abScaleStat"><option value="ATK">ATK</option><option value="HP">HP</option></select><select id="abTiming"><option value="instant">Instant</option><option value="delayed">Delayed</option></select></div>
+  <div class="row"><input id="abDelay" type="number" placeholder="Delay turns"></div>
+  <div class="row"><label class="inline-label"><input id="abCrit" type="checkbox">Crit</label><div style="flex:1"><input id="abEnergyGain" type="number" placeholder="Energy gain (basic)"></div></div>
+  <div class="row"><label class="inline-label"><input id="abSpecial" type="checkbox">Special (costs energy)</label><div style="flex:1"><input id="abEnergyReq" type="number" placeholder="Energy cost (special)" style="display:none"></div></div>
+  <!-- skill points: team-shared -->
+  <div class="row"><input id="abSkill" placeholder="Skill pts (e.g. 2 or -1 for cost)"></div>
+  <!-- buff options -->
+  <div id="buffOptions" style="display:none;margin-top:8px" class="panel">
+    <div class="flex-col">
+      <label>Target: <select id="buffTarget"><option value="self">Self</option><option value="single">Single teammate</option><option value="all">All characters</option></select></label>
+      <label>Number of buffs: <select id="buffCount"><option value="1">1</option><option value="2">2</option></select></label>
+      <div id="buffRows" class="flex-col"></div>
+    </div>
+  </div>
+  <div class="row"><button id="addAbility" class="small">Add Ability</button></div>`;
+  $main.innerHTML=html; updateLayout();
+
+  // elements
+  const abType = document.getElementById('abType'); const buffOptions = document.getElementById('buffOptions'); const buffCount = document.getElementById('buffCount'); const buffRows = document.getElementById('buffRows');
+  function renderBuffRows(){ buffRows.innerHTML=''; const n=+buffCount.value; for(let i=0;i<n;i++){ buffRows.insertAdjacentHTML('beforeend',`<div class="row"><select class="buffStat"><option value="atk">ATK</option><option value="hp">HP</option><option value="energy">Energy</option><option value="critChance">Crit Chance</option><option value="critMultiplier">Crit Multiplier</option></select><input class="buffAmount" type="number" placeholder="Amount"><input class="buffDur" type="number" placeholder="Duration (turns)"></div>`); } }
+  abType.addEventListener('change',()=>{ if(abType.value==='buff'){ buffOptions.style.display='block'; } else { buffOptions.style.display='none'; } syncEnergy(); });
+  buffCount.addEventListener('change',renderBuffRows);
+  renderBuffRows();
+
+  // toggle energy inputs
+  const abSpecial=document.getElementById('abSpecial'); const abEnergyGain=document.getElementById('abEnergyGain'); const abEnergyReq=document.getElementById('abEnergyReq');
+  function syncEnergy(){ // SHOW energy gain unless special (costs energy) is checked.
+    if(abSpecial.checked){ abEnergyGain.style.display='none'; abEnergyReq.style.display='block'; } else { abEnergyGain.style.display='block'; abEnergyReq.style.display='none'; }
+  }
+  abSpecial.addEventListener('change',syncEnergy); abType.addEventListener('change',syncEnergy); syncEnergy();
+
+  document.getElementById('saveChar').addEventListener('click',()=>{ const c0=folders[fi].characters[ci]; c0.name=document.getElementById('editName').value||c0.name; c0.description=document.getElementById('editDesc').value||''; c0.maxEnergy=+document.getElementById('editMaxEnergy').value||0; c0.atk=+document.getElementById('editATK').value||0; c0.hp=+document.getElementById('editHP').value||0; c0.element=document.getElementById('editElement').value||''; c0.critChance=+document.getElementById('editCrit').value||0; c0.critMultiplier=+document.getElementById('editCritM').value||1; save(); editCharacter(fi,ci); });
+  document.getElementById('backFolder').addEventListener('click',()=>editFolder(fi));
+
+  document.getElementById('addAbility').addEventListener('click',()=>{
+    const name=document.getElementById('abName').value.trim(); if(!name) return;
+    const type=document.getElementById('abType').value;
+    // parse skill points: allow negative values for cost
+    const spRaw = (document.getElementById('abSkill').value||'').trim();
+    const sp = spRaw===''?0:parseInt(spRaw,10)||0;
+    const ab={name,description:document.getElementById('abDesc').value||'',type,scalingPercent:+document.getElementById('abScale').value||100,scalingStat:document.getElementById('abScaleStat').value||'ATK',timing:document.getElementById('abTiming').value||'instant',delay:+document.getElementById('abDelay').value||0,critEnabled:!!document.getElementById('abCrit').checked,energyGain:+document.getElementById('abEnergyGain').value||0,special:!!document.getElementById('abSpecial').checked,energyReq:+document.getElementById('abEnergyReq').value||0,skillPoints:sp};
+    if(type==='buff'){
+      ab.buffTarget = document.getElementById('buffTarget').value;
+      ab.buffs = [];
+      const stats = Array.from(buffRows.querySelectorAll('.buffStat')).map(x=>x.value);
+      const amounts = Array.from(buffRows.querySelectorAll('.buffAmount')).map(x=>+x.value||0);
+      const durs = Array.from(buffRows.querySelectorAll('.buffDur')).map(x=>+x.value||0);
+      for(let i=0;i<stats.length;i++){ if(amounts[i] && durs[i]) ab.buffs.push({stat:stats[i],amount:amounts[i],duration:durs[i]}); }
+      if(ab.buffs.length===0){ alert('Add at least one buff with amount and duration'); return; }
+    }
+    folders[fi].characters[ci].abilities.push(ab); save(); editCharacter(fi,ci);
+  });
+
+  $main.querySelectorAll('.del-ability').forEach(b=>b.addEventListener('click',e=>{ const ai=+e.currentTarget.dataset.aidx; if(confirm('Delete ability?')){ folders[fi].characters[ci].abilities.splice(ai,1); save(); editCharacter(fi,ci); } }));
+}
+
+// ----------------- Play -----------------
+function showPlaySetup(){ isPlayView=false; renderSide(); current.folder=null; current.char=null; const allChars=[]; folders.forEach((f,fi)=> f.characters.forEach((c,ci)=> allChars.push({c,fi,ci}))); let html=`<h3>Play Setup</h3><div class="section-title">Choose up to 3</div>`; for(let i=0;i<3;i++) html+=`<select id="sel${i}"><option value="">None</option>${allChars.map((o,idx)=>`<option value="${idx}">${escapeHTML(o.c.name)}</option>`).join('')}</select>`; html+=`<div class="row"><input id="enemyHP" type="number" placeholder="Enemy HP"><input id="maxSkill" type="number" placeholder="Max Skill Points (team)"></div><div class="row"><button id="startPlay" class="small">Start</button><button id="backLib" class="small">Back</button></div>`; $main.innerHTML=html; updateLayout(); document.getElementById('startPlay').addEventListener('click',startPlay); document.getElementById('backLib').addEventListener('click',showLibrary); }
+
+function startPlay(){ const allChars=[]; folders.forEach((f,fi)=> f.characters.forEach((c,ci)=> allChars.push({c,fi,ci}))); play.chars=[]; for(let i=0;i<3;i++){ const v=document.getElementById('sel'+i).value; if(v!==''){ const sel=allChars[+v]; // ensure session-only energy exists
+        const copy = JSON.parse(JSON.stringify(sel.c)); copy.energy = copy.energy||0; play.chars.push(copy); }} play.enemyHP=+document.getElementById('enemyHP').value||0; play.turn=0; play.history=[]; play.notes=[]; play.pending=[]; play.activeBuffs=[]; play.skill.value=0; play.skill.max=+document.getElementById('maxSkill').value||0; play.snapshot={chars:JSON.parse(JSON.stringify(play.chars)),enemyHP:play.enemyHP,turn:0,history:[],notes:[],skill:{value:play.skill.value,max:play.skill.max}}; showPlay(); }
+
+function showPlay(){ isPlayView=true; renderSide(); let html=`<h3>Play Mode</h3><div class="meta">Turn: ${play.turn} • Enemy HP: ${play.enemyHP} • Skill: ${play.skill.value}/${play.skill.max}</div>`; html+=`<div class="row"><input id="hpChange" type="number" placeholder="HP change"><button id="hpAdd" class="small">+HP</button><button id="hpSub" class="small">-HP</button></div>`; play.chars.forEach((c,ci)=>{ html+=`<div class="panel"><strong>${escapeHTML(c.name)}</strong><div class="meta">${escapeHTML(c.element)} • HP:${c.hp} ATK:${c.atk}</div><div class="section-title">Energy ${c.energy||0}/${c.maxEnergy||0} • Crit ${c.critChance||0}%</div>`; c.abilities.forEach((ab,ai)=>{ const sp = ab.skillPoints||0; const spLabel = sp>0?`[+${sp} SP] `:(sp<0?`[${sp} SP] `:''); html+=`<div class="row"><button data-ci="${ci}" data-ai="${ai}" class="small use-ability">${escapeHTML(spLabel + ab.name)}</button> <div class="meta">${escapeHTML(ab.description||'')}</div></div>`; }); html+='</div>'; }); html+=`<div class="panel"><div class="section-title">Custom Event</div><select id="eventType"><option value="same">Same Turn</option><option value="next">Next Turn</option></select><input id="eventText" placeholder="Event text"><div class="row"><button id="addEvent" class="small">Add</button> <button id="delLast" class="small">Delete Last Log</button> <button id="resetPlay" class="small">Reset</button></div></div>`; html+=`<div class="panel"><div class="section-title">Adjust stats (session only)</div><select id="adjChar">${play.chars.map((c,idx)=>`<option value="${idx}">${escapeHTML(c.name)}</option>`).join('')}</select><select id="adjStat"><option value="energy">Energy</option><option value="atk">ATK</option><option value="hp">HP</option><option value="critChance">Crit Chance</option><option value="critMultiplier">Crit Multiplier</option></select><input id="adjVal" type="number" placeholder="Amount"><div class="row"><button id="adjPlus" class="small">+ Apply</button><button id="adjMinus" class="small">- Apply</button></div></div>`; html+=`<div class="panel"><div class="section-title">Skill Points (team)</div><div class="row"><input id="skillChange" type="number" placeholder="Amount"><button id="skillAdd" class="small">+SP</button><button id="skillSub" class="small">-SP</button></div></div>`; html+=`<div class="panel"><h4>History</h4><div class="history">${play.history.map(h=>`<div><strong>${escapeHTML(h.main)}</strong>${h.detail?`<div class="meta">${escapeHTML(h.detail)}</div>`:''}</div>`).join('')}</div></div>`; $main.innerHTML=html; updateLayout(); document.getElementById('hpAdd').addEventListener('click',()=>{const v=+document.getElementById('hpChange').value||0; play.enemyHP+=v; showPlay();}); document.getElementById('hpSub').addEventListener('click',()=>{const v=+document.getElementById('hpChange').value||0; play.enemyHP=Math.max(0,play.enemyHP-v); showPlay();}); $main.querySelectorAll('.use-ability').forEach(b=>b.addEventListener('click',e=>useAbility(+e.currentTarget.dataset.ci,+e.currentTarget.dataset.ai))); document.getElementById('addEvent').addEventListener('click',addCustomEvent); document.getElementById('delLast').addEventListener('click',deleteLastLog); document.getElementById('resetPlay').addEventListener('click',resetPlay); document.getElementById('adjPlus').addEventListener('click',()=>adjustStat(true)); document.getElementById('adjMinus').addEventListener('click',()=>adjustStat(false)); document.getElementById('skillAdd').addEventListener('click',()=>{ const v=+document.getElementById('skillChange').value||0; play.skill.value = Math.min(play.skill.max, play.skill.value + v); showPlay(); }); document.getElementById('skillSub').addEventListener('click',()=>{ const v=+document.getElementById('skillChange').value||0; play.skill.value = Math.max(0, play.skill.value - v); showPlay(); }); }
+
+// modal helper for selecting a teammate
+function showSelectModal(title,items,cb){ const modal=document.createElement('div'); modal.className='modal'; modal.innerHTML=`<div class="box"><h4>${escapeHTML(title)}</h4><div class="flex-col">${items.map((it,i)=>`<button data-idx="${i}" class="small">${escapeHTML(it)}</button>`).join('')}<div style="margin-top:8px"><button id="modalCancel" class="small">Cancel</button></div></div></div>`; document.body.appendChild(modal); modal.addEventListener('click',e=>{ if(e.target===modal){ modal.remove(); cb(null); } }); modal.querySelectorAll('button[data-idx]').forEach(b=>b.addEventListener('click',e=>{ const idx=+e.currentTarget.dataset.idx; modal.remove(); cb(idx); })); modal.querySelector('#modalCancel').addEventListener('click',()=>{ modal.remove(); cb(null); }); }
+
+// ----------------- Turn management, pending and buffs -----------------
+// Advance the global session turn: this decrements buff durations (global), triggers pending scheduled actions, and updates notes.
+function advanceTurn(){
+  play.turn++;
+  // trigger pending actions scheduled for this turn or earlier
+  const toRun = play.pending.filter(p=>p.turn<=play.turn);
+  play.pending = play.pending.filter(p=>p.turn>play.turn);
+  toRun.forEach(p=>{
+    const ab = p.ability; const ci = p.charIndex; const c = play.chars[ci];
+    if(!ab) return;
+    if(p.type==='damage'){
+      const base=(ab.scalingStat==='HP'?c.hp:c.atk)||0; let dmg=Math.round(base*(ab.scalingPercent||100)/100);
+      const isCrit=!!ab.critEnabled && Math.random()*100 < (c.critChance||0);
+      if(isCrit) dmg=Math.round(dmg*(c.critMultiplier||1));
+      play.enemyHP=Math.max(0,play.enemyHP-dmg);
+      play.history.push({main:`${play.turn} ${c.name} delayed ${ab.name} triggered`, detail:`${dmg} dmg${isCrit?' (crit)':''}`});
+      // apply skill changes on trigger (delayed damage)
+      const spDelayed = (ab.skillPoints||0);
+      if(spDelayed !== 0){ if(spDelayed < 0) play.skill.value = Math.max(0, play.skill.value - Math.abs(spDelayed)); else play.skill.value = Math.min(play.skill.max, play.skill.value + spDelayed); }
+    } else if(p.type==='buff'){
+      // apply buff now (similar to instant)
+      const applyBuffNow = (targetIdxs)=>{
+        ab.buffs.forEach(b=>{
+          targetIdxs.forEach(ti=>{
+            const target=play.chars[ti]; if(!target) return;
+            const stat=b.stat; const amt=b.amount; // apply
+            if(stat==='atk') target.atk=(target.atk||0)+amt;
+            else if(stat==='hp') target.hp=(target.hp||0)+amt;
+            else if(stat==='energy') target.energy=Math.min(target.maxEnergy||0,(target.energy||0)+amt);
+            else if(stat==='critChance') target.critChance=Math.min(100,(target.critChance||0)+amt);
+            else if(stat==='critMultiplier') target.critMultiplier=(target.critMultiplier||1)+amt;
+            // record remaining turns (session-based)
+            play.activeBuffs.push({remaining:b.duration, charIndex:ti, stat, amount:amt, sourceName:c.name, targetName: target.name});
+            play.history.push({main:`${play.turn} ${c.name} delayed buff ${target.name}`, detail:`${stat} +${amt} for ${b.duration} turns`});
+            // create a note for this buff
+            play.notes.push({text:`${c.name} buffed ${target.name} ${stat} +${amt}`, duration:b.duration});
+          });
+        });
+      };
+      if(ab.buffTarget==='self') applyBuffNow([p.charIndex]); else if(ab.buffTarget==='all') applyBuffNow(play.chars.map((_,i)=>i)); else if(ab.buffTarget==='single') applyBuffNow([p.charIndex]);
+      // apply skill changes on trigger (delayed buff)
+      const spDelayedB = (ab.skillPoints||0);
+      if(spDelayedB !== 0){ if(spDelayedB < 0) play.skill.value = Math.max(0, play.skill.value - Math.abs(spDelayedB)); else play.skill.value = Math.min(play.skill.max, play.skill.value + spDelayedB); }
+    }
+    // energy handled when scheduled was created
+  });
+
+  // decrement remaining turns for active buffs (session-based) and expire
+  const remaining = [];
+  play.activeBuffs.forEach(b=>{
+    b.remaining = (b.remaining||0) - 1;
+    if(b.remaining <= 0){
+      const t = play.chars[b.charIndex]; if(!t) return; const stat=b.stat; const amt=b.amount;
+      if(stat==='atk') t.atk = (t.atk||0) - amt;
+      else if(stat==='hp') t.hp = Math.max(0,(t.hp||0)-amt);
+      else if(stat==='energy') t.energy = Math.max(0,(t.energy||0)-amt);
+      else if(stat==='critChance') t.critChance = Math.max(0,(t.critChance||0)-amt);
+      else if(stat==='critMultiplier') t.critMultiplier = Math.max(0,(t.critMultiplier||1)-amt);
+      play.history.push({main:`${play.turn} Buff expired on ${t.name}`, detail:`${stat} -${amt}`});
+    } else remaining.push(b);
+  });
+  play.activeBuffs = remaining;
+
+  // decrement notes (notes duration follows session turns)
+  play.notes.forEach(n=>n.duration--);
+  play.notes = play.notes.filter(n=>n.duration>0);
+}
+
+// ----------------- Abilities execution -----------------
+function useAbility(ci,ai){ const c=play.chars[ci]; const ab=c.abilities[ai]; if(!ab) return;
+  // check skill point requirement (team-shared)
+  const spReq = (ab.skillPoints||0);
+  if(spReq < 0){ // requires skill points
+    const need = Math.abs(spReq);
+    if(play.skill.value < need){ alert('Not enough Skill Points (team)'); return; }
+  }
+  // energy check
+  if(ab.special && (c.energy||0) < (ab.energyReq||0)){ alert('Not enough energy'); return; }
+
+  // apply or schedule
+  if(ab.timing==='delayed'){
+    // schedule for future turn - energy is applied now; skill changes will happen on trigger
+    const scheduledTurn = play.turn + (ab.delay||0) + 1; // +1 so "delay 0" triggers next turn
+    play.pending.push({turn:scheduledTurn,type:ab.type,ability:ab,charIndex:ci});
+    play.history.push({main:`${play.turn+1} ${c.name} used ${ab.name} (delayed)`});
+    // energy change on schedule
+    if(ab.special) c.energy = Math.max(0,(c.energy||0) - (ab.energyReq||0)); else c.energy = Math.min(c.maxEnergy||0,(c.energy||0) + (ab.energyGain||0));
+    advanceTurn(); // advance session turn after action
+    showPlay(); return; }
+
+  // INSTANT abilities
+  if(ab.type==='damage'){
+    const base=(ab.scalingStat==='HP'?c.hp:c.atk)||0; let dmg=Math.round(base*(ab.scalingPercent||100)/100); const isCrit=!!ab.critEnabled && Math.random()*100 < (c.critChance||0); if(isCrit) dmg=Math.round(dmg*(c.critMultiplier||1)); play.enemyHP=Math.max(0,play.enemyHP-dmg); play.history.push({main:`${play.turn+1} ${c.name} used ${ab.name}`,detail:`${dmg} dmg${isCrit?' (crit)':''}`});
+    // energy changes for damage abilities
+    if(ab.special) c.energy = Math.max(0,(c.energy||0) - (ab.energyReq||0)); else c.energy = Math.min(c.maxEnergy||0,(c.energy||0) + (ab.energyGain||0));
+    // skill points (instant)
+    const spInstant = (ab.skillPoints||0);
+    if(spInstant !== 0){ if(spInstant < 0) play.skill.value = Math.max(0, play.skill.value - Math.abs(spInstant)); else play.skill.value = Math.min(play.skill.max, play.skill.value + spInstant); }
+    advanceTurn(); }
+  else if(ab.type==='utility'){ play.history.push({main:`${play.turn+1} ${c.name} used ${ab.name}`});
+    if(ab.special) c.energy = Math.max(0,(c.energy||0) - (ab.energyReq||0)); else c.energy = Math.min(c.maxEnergy||0,(c.energy||0) + (ab.energyGain||0));
+    const spInstantU = (ab.skillPoints||0);
+    if(spInstantU !== 0){ if(spInstantU < 0) play.skill.value = Math.max(0, play.skill.value - Math.abs(spInstantU)); else play.skill.value = Math.min(play.skill.max, play.skill.value + spInstantU); }
+    advanceTurn(); }
+  else if(ab.type==='buff'){
+    const applyBuffTo = (targetIdxs,sourceName)=>{
+      ab.buffs.forEach(b=>{
+        targetIdxs.forEach(ti=>{
+          const target = play.chars[ti];
+          if(!target) return;
+          const stat = b.stat;
+          const amt = b.amount;
+          // immediate apply
+          if(stat==='atk') target.atk = (target.atk||0) + amt;
+          else if(stat==='hp') target.hp = (target.hp||0) + amt;
+          else if(stat==='energy') target.energy = Math.min(target.maxEnergy||0,(target.energy||0)+amt);
+          else if(stat==='critChance') target.critChance = Math.min(100,(target.critChance||0)+amt);
+          else if(stat==='critMultiplier') target.critMultiplier = (target.critMultiplier||1) + amt;
+          // store as session-based remaining turns
+          play.activeBuffs.push({remaining:b.duration, charIndex:ti, stat, amount:amt, sourceName: sourceName, targetName: target.name});
+          play.history.push({main:`${play.turn+1} ${c.name} buffed ${target.name}`, detail:`${stat} +${amt} for ${b.duration} turns`});
+          // add note to help track
+          const tgtLabel = (ab.buffTarget==='self')? 'self' : (ab.buffTarget==='all')? 'all' : target.name;
+          play.notes.push({text:`${c.name} buffed ${tgtLabel} ${stat} +${amt}`, duration: b.duration});
+        });
+      });
+      // energy changes
+      if(ab.special) c.energy = Math.max(0,(c.energy||0) - (ab.energyReq||0)); else c.energy = Math.min(c.maxEnergy||0,(c.energy||0) + (ab.energyGain||0));
+      // skill changes (instant buffs)
+      const spInstantB = (ab.skillPoints||0);
+      if(spInstantB !== 0){ if(spInstantB < 0) play.skill.value = Math.max(0, play.skill.value - Math.abs(spInstantB)); else play.skill.value = Math.min(play.skill.max, play.skill.value + spInstantB); }
+      showPlay();
+    };
+
+    // determine targets
+    if(ab.buffTarget==='self'){
+      play.history.push({main:`${play.turn+1} ${c.name} used ${ab.name}`});
+      applyBuffTo([ci], c.name);
+      advanceTurn();
+    } else if(ab.buffTarget==='all'){
+      play.history.push({main:`${play.turn+1} ${c.name} used ${ab.name}`});
+      applyBuffTo(play.chars.map((_,i)=>i), c.name);
+      advanceTurn();
+    } else if(ab.buffTarget==='single'){
+      // pick teammate
+      showSelectModal('Choose target', play.chars.map(p=>p.name), idx=>{
+        if(idx===null){ /* cancelled */ return; }
+        play.history.push({main:`${play.turn+1} ${c.name} used ${ab.name}`});
+        applyBuffTo([idx], c.name);
+        advanceTurn();
+      });
+      return; // wait for callback
+    }
+  }
+  showPlay(); }
+
+function addCustomEvent(){ const type=document.getElementById('eventType').value; const text=document.getElementById('eventText').value.trim(); if(!text) return; if(type==='next'){ play.history.push({main:`${play.turn+1} ${text}`}); advanceTurn(); } else play.history.push({main:`${play.turn} ${text}`}); showPlay(); }
+function deleteLastLog(){ if(play.history.length===0) return; const last=play.history.pop(); const parts=(last.main+'').split(' '); const t=+parts[0]; if(!isNaN(t)) play.turn=Math.max(0,t-1); showPlay(); }
+function resetPlay(){ if(play.snapshot){ play.chars=JSON.parse(JSON.stringify(play.snapshot.chars)); play.enemyHP=play.snapshot.enemyHP; play.turn=play.snapshot.turn; play.history=[]; play.notes=[]; play.pending=[]; play.activeBuffs=[]; play.skill=JSON.parse(JSON.stringify(play.snapshot.skill)); showPlay(); return; } play.turn=0; play.history=[]; play.chars.forEach(c=>c.energy=0); play.notes=[]; play.pending=[]; play.activeBuffs=[]; play.skill={value:0,max:0}; showPlay(); }
+
+function adjustStat(add){ const ci=+document.getElementById('adjChar').value; const stat=document.getElementById('adjStat').value; const v=+document.getElementById('adjVal').value||0; if(isNaN(ci)) return; const c=play.chars[ci]; if(!c) return; if(stat==='energy') c.energy = add? Math.min(c.maxEnergy||0,(c.energy||0)+v) : Math.max(0,(c.energy||0)-v); else if(stat==='atk') c.atk = add? c.atk+v : c.atk-v; else if(stat==='hp') c.hp = add? c.hp+v : Math.max(0,c.hp-v); else if(stat==='critChance') c.critChance = add? Math.min(100,c.critChance+v): Math.max(0,c.critChance-v); else if(stat==='critMultiplier') c.critMultiplier = add? c.critMultiplier+v: Math.max(0,c.critMultiplier-v); showPlay(); }
+
+// side/notes
+function renderSide(){ updateLayout(); if(!isPlayView) return; $side.innerHTML=''; let html=`<div class="panel"><div class="section-title">Add Note</div><textarea id="noteText" placeholder="Note"></textarea><input id="noteDur" type="number" placeholder="Duration (turns)"><div class="row"><button id="addNoteBtn" class="small">Add</button></div></div>`; html+=play.notes.map((n,i)=>`<div class="panel note">${escapeHTML(n.text)}<div class="meta">Remaining: ${n.duration} turns</div><div style="margin-top:6px"><button data-ni="${i}" class="small del-note">Delete</button></div></div>`).join(''); $side.innerHTML=html; $side.querySelector('#addNoteBtn').addEventListener('click',()=>{const t=document.getElementById('noteText').value.trim(); const d=+document.getElementById('noteDur').value||0; if(!t||d<=0) return; play.notes.push({text:t,duration:d}); renderSide();}); $side.querySelectorAll('.del-note').forEach(b=>b.addEventListener('click',e=>{ play.notes.splice(+e.currentTarget.dataset.ni,1); renderSide(); })); }
+
+// nav
+document.getElementById('btn-library').addEventListener('click',showLibrary); document.getElementById('btn-play').addEventListener('click',showPlaySetup);
+
+// boot
+showLibrary();
+</script>
+</body>
+</html>
